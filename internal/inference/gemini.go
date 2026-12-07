@@ -87,7 +87,8 @@ func (p *GeminiProvider) newClient(ctx context.Context) (*genai.Client, *errorCa
 		Backend:    genai.BackendGeminiAPI,
 		HTTPClient: wrapped,
 		HTTPOptions: genai.HTTPOptions{
-			BaseURL: p.baseURL,
+			BaseURL:    p.baseURL,
+			APIVersion: "v1",
 		},
 	})
 	return client, transport, err

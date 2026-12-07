@@ -92,7 +92,7 @@ ArchGuard is configured via `archguard.yaml` in the root of your repository, or 
 version: "1"
 
 llm:
-  provider: "ollama" # or "openai", "gemini"
+  provider: "ollama" # or "openai", "gemini" (Gemini chat and embedding models must be served by its stable v1 API, which leaves out the "-latest" aliases and v1beta-only preview models)
   model: "llama3.2"
   base_url: "http://localhost:11434"
   max_tokens: 8000

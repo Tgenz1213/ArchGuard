@@ -49,7 +49,7 @@ func TestGeminiProvider_Chat(t *testing.T) {
 			t.Errorf("Expected POST method, got %s", r.Method)
 		}
 
-		if r.URL.Path != "/v1beta/models/gemini-1.5-flash:generateContent" {
+		if r.URL.Path != "/v1/models/gemini-1.5-flash:generateContent" {
 			t.Errorf("Unexpected path: %s", r.URL.Path)
 		}
 
@@ -158,7 +158,7 @@ func TestGeminiProvider_CreateEmbedding(t *testing.T) {
 			t.Errorf("Expected POST method, got %s", r.Method)
 		}
 
-		if r.URL.Path != "/v1beta/models/text-embedding-004:batchEmbedContents" {
+		if r.URL.Path != "/v1/models/text-embedding-004:batchEmbedContents" {
 			t.Errorf("Unexpected path: %s", r.URL.Path)
 		}
 
@@ -370,7 +370,7 @@ func TestGeminiProvider_ErrorHandling(t *testing.T) {
 
 func TestGeminiProvider_CountTokens(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1beta/models/gemini-1.5-flash:countTokens" {
+		if r.URL.Path != "/v1/models/gemini-1.5-flash:countTokens" {
 			t.Errorf("Unexpected path: %s", r.URL.Path)
 		}
 
