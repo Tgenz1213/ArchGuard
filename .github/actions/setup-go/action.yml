@@ -16,3 +16,4 @@ runs:
       uses: actions/setup-go@v7
       with:
         go-version: ${{ steps.version.outputs.go }}
+        check-latest: true
