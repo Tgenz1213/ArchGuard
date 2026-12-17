@@ -21,6 +21,9 @@ Terms:
     likeliest-broken rule. Asking per ADR, it asks one question about each
     candidate, with the candidate's text in the question, and scores the ADR
     by the answer.
+  - Value: the one number an answer scores: the probability of yes, the kept
+    options' probabilities added up for a choice, or the score itself. Each
+    side's answer becomes a value before the sides are compared.
   - Sides: what a scorer that answers without a quote reads, the whole file or
     each side of a diff, so a rule broken by removing code is still seen.
   - Pass-through: a candidate a scorer does not judge, such as an ADR with no

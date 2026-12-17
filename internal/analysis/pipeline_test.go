@@ -481,8 +481,22 @@ func TestPipeline_CandidateLoadFailureSkipsTheFileInsteadOfPassingIt(t *testing.
 
 type askerFunc func(state string, questions map[string]string) (map[string]float64, error)
 
-func (f askerFunc) Ask(_ context.Context, state string, questions map[string]string) (inference.AskReply, error) {
-	answers, err := f(state, questions)
+// askerFunc answers each question by its instructions with a probability of yes.
+func (f askerFunc) Ask(_ context.Context, state string, asked map[string]inference.Question) (inference.AskReply, error) {
+	questions := make(map[string]string, len(asked))
+	for name, question := range asked {
+		questions[name] = question.Instructions
+	}
+
+	probabilities, err := f(state, questions)
+
+	var answers map[string]inference.Answer
+	if probabilities != nil {
+		answers = make(map[string]inference.Answer, len(probabilities))
+		for name, yes := range probabilities {
+			answers[name] = inference.Answer{Yes: yes}
+		}
+	}
 
 	return inference.AskReply{Answers: answers}, err
 }

@@ -116,7 +116,7 @@ func TestNewAskers_RealClientCarriesTheKeyDecision(t *testing.T) {
 	}
 
 	for _, name := range []string{"keyed", "open"} {
-		if _, err := askers.ForNode(config.Node{Name: name}).Ask(t.Context(), "code", map[string]string{"a": "q"}); err != nil {
+		if _, err := askers.ForNode(config.Node{Name: name}).Ask(t.Context(), "code", map[string]inference.Question{"a": {Type: inference.QuestionNoul, Instructions: "q"}}); err != nil {
 			t.Fatalf("Ask on %s: %v", name, err)
 		}
 	}
@@ -175,7 +175,7 @@ func TestNewAskers_RejectsAKeyOriginThatIsNotAnOrigin(t *testing.T) {
 
 type replyAsker inference.AskReply
 
-func (r replyAsker) Ask(context.Context, string, map[string]string) (inference.AskReply, error) {
+func (r replyAsker) Ask(context.Context, string, map[string]inference.Question) (inference.AskReply, error) {
 	return inference.AskReply(r), nil
 }
 

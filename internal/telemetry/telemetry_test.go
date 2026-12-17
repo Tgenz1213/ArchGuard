@@ -77,7 +77,7 @@ func TestEmbedder_RecordsEveryRequestAsAnEmbedding(t *testing.T) {
 
 type askerFunc func() (inference.AskReply, error)
 
-func (f askerFunc) Ask(context.Context, string, map[string]string) (inference.AskReply, error) {
+func (f askerFunc) Ask(context.Context, string, map[string]inference.Question) (inference.AskReply, error) {
 	return f()
 }
 
@@ -94,15 +94,15 @@ func TestAsker_RecordsEveryRequestAsAsking(t *testing.T) {
 			return inference.AskReply{}, err
 		}
 
-		return inference.AskReply{Answers: map[string]float64{"a": 0.5}, Usage: usage}, nil
+		return inference.AskReply{Answers: map[string]inference.Answer{"a": {Yes: 0.5}}, Usage: usage}, nil
 	}), recorded)
 
-	reply, err := asker.Ask(t.Context(), "code", map[string]string{"a": "q"})
-	if err != nil || reply.Answers["a"] != 0.5 {
+	reply, err := asker.Ask(t.Context(), "code", map[string]inference.Question{"a": {Type: inference.QuestionNoul, Instructions: "q"}})
+	if err != nil || reply.Answers["a"].Yes != 0.5 {
 		t.Fatalf("Ask = %+v, %v; want the asker's reply", reply, err)
 	}
 
-	if _, err := asker.Ask(t.Context(), "code", map[string]string{"a": "q"}); !errors.Is(err, down) {
+	if _, err := asker.Ask(t.Context(), "code", map[string]inference.Question{"a": {Type: inference.QuestionNoul, Instructions: "q"}}); !errors.Is(err, down) {
 		t.Fatalf("Ask() error = %v, want the asker's", err)
 	}
 

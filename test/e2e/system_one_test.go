@@ -25,6 +25,8 @@ const (
 	mockAskStateTrigger = "TRIGGER_ASK_STATE"
 	// mockAskRejectedKeyTrigger makes the mock answer as a server does to a rejected API key (401).
 	mockAskRejectedKeyTrigger = "TRIGGER_ASK_REJECTED_KEY"
+	// mockAskChoiceBreaks is the choice option the mock leans toward when triggered.
+	mockAskChoiceBreaks = "breaks"
 
 	mockAskKey          = "mock_system_one_key"
 	mockAskInputTokens  = 40
@@ -57,10 +59,8 @@ func (m *mockSystemOne) answer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var request struct {
-		State     string `json:"state"`
-		Questions map[string]struct {
-			Instructions string `json:"instructions"`
-		} `json:"questions"`
+		State     string                  `json:"state"`
+		Questions map[string]mockQuestion `json:"questions"`
 	}
 	if r.URL.Path != "/v1/systemone" || json.NewDecoder(r.Body).Decode(&request) != nil {
 		http.Error(w, `{"detail":"bad request"}`, http.StatusUnprocessableEntity)
@@ -79,17 +79,48 @@ func (m *mockSystemOne) answer(w http.ResponseWriter, r *http.Request) {
 
 	answers := map[string]map[string]any{}
 	for name, question := range request.Questions {
-		yes := 0.05
-		if strings.Contains(question.Instructions, mockAskBreaksTrigger) || strings.Contains(request.State, mockAskStateTrigger) {
-			yes = 0.95
-		}
-
-		answers[name] = map[string]any{"type": "noul", "noul": yes}
+		answers[name] = question.answer(strings.Contains(question.Instructions, mockAskBreaksTrigger) || strings.Contains(request.State, mockAskStateTrigger))
 	}
 
 	body := map[string]any{"model": "jev-latest", "answers": answers, "usage": map[string]int{"input_tokens": mockAskInputTokens, "output_tokens": mockAskOutputTokens}}
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+type mockQuestion struct {
+	Type         string          `json:"type"`
+	Instructions string          `json:"instructions"`
+	Criteria     json.RawMessage `json:"criteria"`
+}
+
+// answer leans toward yes, the choice option named mockAskChoiceBreaks, or the top score level when triggered, and away from them when not.
+func (q mockQuestion) answer(triggered bool) map[string]any {
+	lean := 0.05
+	if triggered {
+		lean = 0.95
+	}
+
+	switch q.Type {
+	case "choice":
+		var options map[string]any
+		_ = json.Unmarshal(q.Criteria, &options) //nolint:errcheck // a malformed criteria answers with no options, which the client rejects
+
+		probabilities := map[string]float64{}
+		for option := range options {
+			probabilities[option] = (1 - lean) / float64(len(options)-1)
+		}
+
+		probabilities[mockAskChoiceBreaks] = lean
+
+		return map[string]any{"type": "choice", "probabilities": probabilities}
+	case "score":
+		var levels []any
+		_ = json.Unmarshal(q.Criteria, &levels) //nolint:errcheck // a malformed criteria scores 0
+
+		return map[string]any{"type": "score", "score": lean * float64(len(levels)-1)}
+	default:
+		return map[string]any{"type": "noul", "noul": lean}
 	}
 }
 
@@ -182,6 +213,46 @@ func TestE2E_SystemOneAskNode(t *testing.T) {
 
 			if !mock.sawKey.Load() || mock.sawNone.Load() {
 				t.Errorf("the mock saw the key: %v, a request without it: %v; want the key on every request to its origin", mock.sawKey.Load(), mock.sawNone.Load())
+			}
+		})
+	}
+}
+
+func TestE2E_SystemOneChoiceAndScoreNodes(t *testing.T) {
+	const asked = "      for_each: rule\n      instructions: \"How does this code relate to the rule? {rule}\"\n"
+
+	tests := []struct {
+		name string
+		node string
+	}{
+		{"choice", "    - name: relation\n      job: ask\n      with: system-one\n      type: choice\n" + asked +
+			"      criteria:\n        breaks: the code breaks the rule\n        follows: the code follows the rule\n        unrelated: the rule doesn't apply\n" +
+			"      keep:\n        options: [breaks]\n        threshold: 0.5\n"},
+		{"score", "    - name: relation\n      job: ask\n      with: system-one\n      type: score\n" + asked +
+			"      criteria:\n        - none: the rule doesn't apply\n        - loosely: the code touches the rule\n        - directly: the code breaks the rule\n" +
+			"      keep:\n        min: directly\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := startMockSystemOne(t)
+			tempDir, binaryPath := buildE2EBinary(t)
+			writeE2EConfig(t, tempDir, mock.configYAML(pipelineOf(rankNodeYAML("rank", ""), tt.node)))
+			writeRuledADRs(t, tempDir)
+			writeFixture(t, tempDir, fixtureFilename, violationFixtureContent())
+
+			stdout, stderr, exitCode := runCheckWithEnv(t, tempDir, binaryPath, mock.env(), "--format", "json", fixtureFilename)
+			if exitCode != int(cli.ExitDriftDetected) {
+				t.Fatalf("expected drift exit code %d, got %d. stderr: %s", cli.ExitDriftDetected, exitCode, stderr)
+			}
+
+			report := decodeCheckReport(t, stdout, stderr)
+			if report.Count != 1 {
+				t.Errorf("violation count = %d, want 1", report.Count)
+			}
+
+			if len(report.Nodes) != 2 || report.Nodes[1].Name != "relation" || report.Nodes[1].Received != 2 || report.Nodes[1].Kept != 1 {
+				t.Errorf("nodes = %+v, want relation receiving 2 and keeping 1", report.Nodes)
 			}
 		})
 	}

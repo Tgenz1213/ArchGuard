@@ -42,9 +42,19 @@ func askNode(s config.Node, asker inference.Asker) node.Node {
 		newNode = node.NewADRAskNode
 	}
 
-	n := newNode(asker, s.Question.Instructions, s.Threshold, s.TopK)
+	n := newNode(asker, s.Question.Instructions, askedQuestion(s), s.Threshold, s.TopK)
 	n.Name = s.Name
 	n.FailOnError = s.OnError == config.OnErrorFail
+	n.MinName = s.KeepMin
 
 	return n
+}
+
+func askedQuestion(s config.Node) node.Question {
+	var levels []inference.Level
+	for _, level := range s.Question.Levels {
+		levels = append(levels, inference.Level{Name: level.Name, Description: level.Description})
+	}
+
+	return node.Question{Type: s.Question.Type, Options: s.Question.Options, Levels: levels, Keep: s.KeepOptions}
 }

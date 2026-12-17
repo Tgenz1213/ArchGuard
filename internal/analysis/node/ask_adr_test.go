@@ -20,7 +20,8 @@ type stateAsker struct {
 	asked  []map[string]string
 }
 
-func (s *stateAsker) Ask(_ context.Context, state string, questions map[string]string) (inference.AskReply, error) {
+func (s *stateAsker) Ask(_ context.Context, state string, asked map[string]inference.Question) (inference.AskReply, error) {
+	questions := instructionsOf(asked)
 	s.states = append(s.states, state)
 	s.asked = append(s.asked, questions)
 
@@ -33,7 +34,7 @@ func (s *stateAsker) Ask(_ context.Context, state string, questions map[string]s
 		answers[name] = s.answer(state, question)
 	}
 
-	return inference.AskReply{Answers: answers}, nil
+	return inference.AskReply{Answers: yesAnswers(answers)}, nil
 }
 
 func contentCandidate(id, content string) node.Candidate {
@@ -76,7 +77,7 @@ func TestADRAsk_AsksOncePerCandidateInOneCall(t *testing.T) {
 
 func TestADRAskNode_KeepsByThresholdThenTopKBestFirst(t *testing.T) {
 	asker := &stateAsker{answer: byContent(map[string]float64{"a": 0.6, "b": 0.9, "c": 0.4, "d": 0.7})}
-	n := node.NewADRAskNode(asker, config.GovernsInstructions, 0.5, 2)
+	n := node.NewADRAskNode(asker, config.GovernsInstructions, node.Question{}, 0.5, 2)
 
 	kept, err := n.Apply(t.Context(), fakeFile{text: "code"}, node.NoDebug, []node.Candidate{
 		contentCandidate("a", "a"), contentCandidate("b", "b"), contentCandidate("c", "c"), contentCandidate("d", "d"),
@@ -119,7 +120,7 @@ func TestADRAsk_SkipsAnEmptySide(t *testing.T) {
 
 func TestADRAskNode_AFileWithNoTextKeepsNothing(t *testing.T) {
 	asker := &stateAsker{answer: byContent(nil)}
-	n := node.NewADRAskNode(asker, config.GovernsInstructions, 0, 1)
+	n := node.NewADRAskNode(asker, config.GovernsInstructions, node.Question{}, 0, 1)
 
 	kept, err := n.Apply(t.Context(), sidedFile{sides: []string{""}}, node.NoDebug, []node.Candidate{contentCandidate("a", "a"), contentCandidate("b", "b")})
 	if err != nil || len(kept) != 0 || len(asker.states) != 0 {
@@ -148,7 +149,7 @@ func TestADRAsk_AMissingAnswerIsAnError(t *testing.T) {
 
 type askerWithout string
 
-func (a askerWithout) Ask(_ context.Context, _ string, questions map[string]string) (inference.AskReply, error) {
+func (a askerWithout) Ask(_ context.Context, _ string, questions map[string]inference.Question) (inference.AskReply, error) {
 	answers := make(map[string]float64, len(questions))
 	for name := range questions {
 		if name != string(a) {
@@ -156,7 +157,7 @@ func (a askerWithout) Ask(_ context.Context, _ string, questions map[string]stri
 		}
 	}
 
-	return inference.AskReply{Answers: answers}, nil
+	return inference.AskReply{Answers: yesAnswers(answers)}, nil
 }
 
 func TestADRAsk_ErrorsKeepTheirMeaning(t *testing.T) {
@@ -170,7 +171,7 @@ func TestADRAsk_ErrorsKeepTheirMeaning(t *testing.T) {
 		t.Errorf("err = %v, want a too-large precondition error naming the candidate ADRs", err)
 	}
 
-	n := node.NewADRAskNode(&stateAsker{err: rejected}, config.GovernsInstructions, 0.5, 3)
+	n := node.NewADRAskNode(&stateAsker{err: rejected}, config.GovernsInstructions, node.Question{}, 0.5, 3)
 
 	if _, err := n.Apply(t.Context(), fakeFile{text: "code"}, node.NoDebug, []node.Candidate{contentCandidate("a", "a")}); !node.KeyRejected(err) {
 		t.Errorf("err = %v, want a rejected key that even on_error: skip doesn't pass over", err)
@@ -181,7 +182,7 @@ func TestAskNodes_AFileTooLargeForJevFollowsOnError(t *testing.T) {
 	tooLarge := &inference.SystemOneError{Status: 400, ErrorType: "max_tokens_exceeded"}
 	candidates := []node.Candidate{ruledCandidate("a", "no globals"), ruledCandidate("b", "no prints")}
 
-	for _, n := range []node.Node{node.NewAskNode(&stateAsker{err: tooLarge}, "", 0.3, 0), node.NewADRAskNode(&stateAsker{err: tooLarge}, "", 0.5, 1)} {
+	for _, n := range []node.Node{node.NewAskNode(&stateAsker{err: tooLarge}, "", node.Question{}, 0.3, 0), node.NewADRAskNode(&stateAsker{err: tooLarge}, "", node.Question{}, 0.5, 1)} {
 		got, err := n.Apply(t.Context(), fakeFile{text: "code"}, node.NoDebug, candidates)
 		if skipped, ok := errors.AsType[*node.Skipped](err); !ok || skipped == nil || ids(got) != "a,b" {
 			t.Errorf("%T under skip kept %s with err %v, want every candidate passed on", n.Scorer, ids(got), err)

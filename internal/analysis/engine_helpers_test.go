@@ -50,7 +50,7 @@ func newEngine(t *testing.T, cfg *config.Config, store index.VectorStore, p prov
 // unexpectedAsker fails a test whose pipeline asks a System One server without giving the engine an asker.
 type unexpectedAsker struct{ t *testing.T }
 
-func (u unexpectedAsker) Ask(context.Context, string, map[string]string) (inference.AskReply, error) {
+func (u unexpectedAsker) Ask(context.Context, string, map[string]inference.Question) (inference.AskReply, error) {
 	u.t.Error("an ask node ran with no asker; build the nodes with one")
 
 	return inference.AskReply{}, errors.New("no asker in this test")

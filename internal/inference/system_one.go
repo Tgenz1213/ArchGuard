@@ -82,15 +82,15 @@ func newSystemOneProvider(baseURL, apiKey, model string, httpClient *http.Client
 	return &SystemOneProvider{apiKey: apiKey, model: model, endpoint: endpoint, client: httpClient, retryWait: systemOneRetryWait}, nil
 }
 
-// Ask asks every yes/no question about state in one call and returns each answer's probability of yes, by question name.
-func (p *SystemOneProvider) Ask(ctx context.Context, state string, questions map[string]string) (AskReply, error) {
+// Ask asks every question about state in one call and returns each answer by question name.
+func (p *SystemOneProvider) Ask(ctx context.Context, state string, questions map[string]Question) (AskReply, error) {
 	payload, err := p.requestBody(state, questions)
 	if err != nil {
 		return AskReply{}, err
 	}
 
 	for attempt := 0; ; attempt++ {
-		reply, err := p.post(ctx, payload)
+		reply, err := p.post(ctx, payload, questions)
 		reply.Retries = attempt
 
 		var apiErr *SystemOneError
@@ -115,18 +115,19 @@ func (p *SystemOneProvider) Ask(ctx context.Context, state string, questions map
 	}
 }
 
-func (p *SystemOneProvider) requestBody(state string, questions map[string]string) ([]byte, error) {
-	type question struct {
+func (p *SystemOneProvider) requestBody(state string, questions map[string]Question) ([]byte, error) {
+	type sentQuestion struct {
 		Type         string `json:"type"`
 		Instructions string `json:"instructions"`
+		Criteria     any    `json:"criteria,omitempty"`
 	}
 
-	asked := make(map[string]question, len(questions))
-	for name, instructions := range questions {
-		asked[name] = question{Type: "noul", Instructions: instructions}
+	sent := make(map[string]sentQuestion, len(questions))
+	for name, question := range questions {
+		sent[name] = sentQuestion{Type: question.Type, Instructions: question.Instructions, Criteria: criteriaOf(question)}
 	}
 
-	payload, err := json.Marshal(map[string]any{"model": p.model, "state": state, "questions": asked})
+	payload, err := json.Marshal(map[string]any{"model": p.model, "state": state, "questions": sent})
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal system one request: %w", err)
 	}
@@ -134,7 +135,24 @@ func (p *SystemOneProvider) requestBody(state string, questions map[string]strin
 	return payload, nil
 }
 
-func (p *SystemOneProvider) post(ctx context.Context, payload []byte) (AskReply, error) {
+// A score level is sent as a one-key object of its name and description, the same shape the config writes it in.
+func criteriaOf(asked Question) any {
+	switch asked.Type {
+	case QuestionChoice:
+		return asked.Options
+	case QuestionScore:
+		levels := make([]map[string]string, len(asked.Levels))
+		for i, level := range asked.Levels {
+			levels[i] = map[string]string{level.Name: level.Description}
+		}
+
+		return levels
+	default:
+		return nil
+	}
+}
+
+func (p *SystemOneProvider) post(ctx context.Context, payload []byte, questions map[string]Question) (AskReply, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return AskReply{}, fmt.Errorf("failed to build system one request: %w", err)
@@ -157,15 +175,19 @@ func (p *SystemOneProvider) post(ctx context.Context, payload []byte) (AskReply,
 		return AskReply{}, systemOneResponseError(resp)
 	}
 
-	return decodeAnswers(resp.Body)
+	return decodeAnswers(resp.Body, questions)
 }
 
-func decodeAnswers(r io.Reader) (AskReply, error) {
+type rawAnswer struct {
+	Noul          *float64            `json:"noul"`
+	Probabilities map[string]*float64 `json:"probabilities"`
+	Score         *float64            `json:"score"`
+}
+
+func decodeAnswers(r io.Reader, questions map[string]Question) (AskReply, error) {
 	var body struct {
-		Answers map[string]struct {
-			Noul *float64 `json:"noul"`
-		} `json:"answers"`
-		Truncated bool `json:"truncated"`
+		Answers   map[string]rawAnswer `json:"answers"`
+		Truncated bool                 `json:"truncated"`
 		Usage     *struct {
 			InputTokens  *int `json:"input_tokens"`
 			OutputTokens *int `json:"output_tokens"`
@@ -179,13 +201,19 @@ func decodeAnswers(r io.Reader) (AskReply, error) {
 		return AskReply{}, errTruncated
 	}
 
-	reply := AskReply{Answers: make(map[string]float64, len(body.Answers))}
-	for name, answer := range body.Answers {
-		if answer.Noul == nil {
-			return AskReply{}, fmt.Errorf("system one answer %q has no noul probability", name)
+	reply := AskReply{Answers: make(map[string]Answer, len(body.Answers))}
+	for name, raw := range body.Answers {
+		question, asked := questions[name]
+		if !asked {
+			continue
 		}
 
-		reply.Answers[name] = *answer.Noul
+		answer, err := readAnswer(question, raw)
+		if err != nil {
+			return AskReply{}, fmt.Errorf("system one answer %q %w", name, err)
+		}
+
+		reply.Answers[name] = answer
 	}
 
 	if body.Usage != nil && body.Usage.InputTokens != nil && body.Usage.OutputTokens != nil {
@@ -193,6 +221,72 @@ func decodeAnswers(r io.Reader) (AskReply, error) {
 	}
 
 	return reply, nil
+}
+
+// readAnswer's errors complete a sentence that starts with the answer's name.
+func readAnswer(question Question, raw rawAnswer) (Answer, error) {
+	switch question.Type {
+	case QuestionChoice:
+		return readChoice(question, raw)
+	case QuestionScore:
+		top := float64(len(question.Levels) - 1)
+
+		if raw.Score == nil {
+			return Answer{}, errors.New("has no score")
+		}
+
+		score, ok := inRange(*raw.Score, top)
+		if !ok {
+			return Answer{}, fmt.Errorf("has score %v, outside 0 to %v", *raw.Score, top)
+		}
+
+		return Answer{Score: score}, nil
+	default:
+		if raw.Noul == nil {
+			return Answer{}, errors.New("has no noul probability")
+		}
+
+		yes, ok := inRange(*raw.Noul, 1)
+		if !ok {
+			return Answer{}, fmt.Errorf("has noul probability %v, outside 0 to 1", *raw.Noul)
+		}
+
+		return Answer{Yes: yes}, nil
+	}
+}
+
+func readChoice(question Question, raw rawAnswer) (Answer, error) {
+	if raw.Probabilities == nil {
+		return Answer{}, errors.New("has no probabilities")
+	}
+
+	probabilities := make(map[string]float64, len(question.Options))
+	for option := range question.Options {
+		probability := raw.Probabilities[option]
+		if probability == nil {
+			return Answer{}, fmt.Errorf("has no probability for option %q", option)
+		}
+
+		clamped, ok := inRange(*probability, 1)
+		if !ok {
+			return Answer{}, fmt.Errorf("has probability %v for option %q, outside 0 to 1", *probability, option)
+		}
+
+		probabilities[option] = clamped
+	}
+
+	return Answer{Probabilities: probabilities}, nil
+}
+
+// A server's probabilities add up only to about 1, so a value a rounding error past either end is clamped rather than refused.
+const rangeTolerance = 1e-6
+
+func inRange(value, top float64) (float64, bool) {
+	if value < -rangeTolerance || value > top+rangeTolerance {
+		return 0, false
+	}
+
+	return min(max(value, 0), top), true
 }
 
 func systemOneResponseError(resp *http.Response) *SystemOneError {

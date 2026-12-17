@@ -21,7 +21,8 @@ type fakeAsker struct {
 	states []string
 }
 
-func (f *fakeAsker) Ask(_ context.Context, state string, questions map[string]string) (inference.AskReply, error) {
+func (f *fakeAsker) Ask(_ context.Context, state string, asked map[string]inference.Question) (inference.AskReply, error) {
+	questions := instructionsOf(asked)
 	f.calls = append(f.calls, questions)
 	f.states = append(f.states, state)
 
@@ -34,7 +35,29 @@ func (f *fakeAsker) Ask(_ context.Context, state string, questions map[string]st
 		answers[name] = f.answer(instructions)
 	}
 
-	return inference.AskReply{Answers: answers}, nil
+	return inference.AskReply{Answers: yesAnswers(answers)}, nil
+}
+
+func instructionsOf(questions map[string]inference.Question) map[string]string {
+	texts := make(map[string]string, len(questions))
+	for name, question := range questions {
+		texts[name] = question.Instructions
+	}
+
+	return texts
+}
+
+func yesAnswers(probabilities map[string]float64) map[string]inference.Answer {
+	if probabilities == nil {
+		return nil
+	}
+
+	answers := make(map[string]inference.Answer, len(probabilities))
+	for name, yes := range probabilities {
+		answers[name] = inference.Answer{Yes: yes}
+	}
+
+	return answers
 }
 
 // Answers 0.9 to a question naming any of the given rule statements, 0.1 to the rest.
@@ -61,7 +84,7 @@ func ruledCandidate(id string, statements ...string) node.Candidate {
 
 func TestAskNode_KeepsADRsWithABrokenRuleInOneCall(t *testing.T) {
 	asker := &fakeAsker{answer: breaks("no prints")}
-	s := node.NewAskNode(asker, "", 0.3, 0)
+	s := node.NewAskNode(asker, "", node.Question{}, 0.3, 0)
 	candidates := []node.Candidate{
 		ruledCandidate("a", "no globals", "no prints"),
 		ruledCandidate("b", "no globals"),
@@ -104,7 +127,7 @@ func TestAskNode_MakesNoCallWithoutQuestionsOrContent(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			asker := &fakeAsker{answer: breaks()}
 
-			got, err := node.NewAskNode(asker, "", 0.3, 0).Apply(t.Context(), fakeFile{text: tt.text}, node.NoDebug, tt.candidates)
+			got, err := node.NewAskNode(asker, "", node.Question{}, 0.3, 0).Apply(t.Context(), fakeFile{text: tt.text}, node.NoDebug, tt.candidates)
 			if err != nil {
 				t.Fatalf("Apply: %v", err)
 			}
@@ -124,7 +147,7 @@ func TestAskNode_QuestionCarriesTheRuleAndItsExamples(t *testing.T) {
 		Compliant: []string{"log.Info(x)"},
 	}}}}
 
-	if _, err := node.NewAskNode(asker, "", 0.3, 0).Apply(t.Context(), fakeFile{text: "code"}, node.NoDebug, []node.Candidate{candidate}); err != nil {
+	if _, err := node.NewAskNode(asker, "", node.Question{}, 0.3, 0).Apply(t.Context(), fakeFile{text: "code"}, node.NoDebug, []node.Candidate{candidate}); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 
@@ -159,7 +182,7 @@ func TestAskNode_Errors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := node.NewAskNode(&fakeAsker{err: tt.err}, "", 0.3, 0)
+			s := node.NewAskNode(&fakeAsker{err: tt.err}, "", node.Question{}, 0.3, 0)
 			s.FailOnError = tt.failOn
 			candidates := []node.Candidate{ruledCandidate("a", "no prints"), ruledCandidate("b", "no globals")}
 
@@ -190,7 +213,7 @@ func TestAskNode_InputTooLargeKeepsTheCauseOutOfTheMessage(t *testing.T) {
 	const rawBody = `{"detail":{"error_type":"max_tokens_exceeded"}}`
 
 	cause := fmt.Errorf("jev api error: 400 Bad Request: %s: %w", rawBody, inference.ErrInputTooLarge)
-	s := node.NewAskNode(&fakeAsker{err: cause}, "", 0.3, 0)
+	s := node.NewAskNode(&fakeAsker{err: cause}, "", node.Question{}, 0.3, 0)
 	s.FailOnError = true
 
 	_, err := s.Apply(t.Context(), fakeFile{text: "code"}, node.NoDebug, []node.Candidate{ruledCandidate("a", "no prints")})
@@ -206,7 +229,7 @@ func TestAskNode_InputTooLargeKeepsTheCauseOutOfTheMessage(t *testing.T) {
 
 func TestAskNode_MissingAnswerIsAnError(t *testing.T) {
 	asker := askerFunc(func(map[string]string) map[string]float64 { return map[string]float64{} })
-	s := node.NewAskNode(asker, "", 0.3, 0)
+	s := node.NewAskNode(asker, "", node.Question{}, 0.3, 0)
 	s.FailOnError = true
 
 	if _, err := s.Apply(t.Context(), fakeFile{text: "code"}, node.NoDebug, []node.Candidate{ruledCandidate("a", "no prints")}); err == nil {
@@ -216,12 +239,12 @@ func TestAskNode_MissingAnswerIsAnError(t *testing.T) {
 
 type askerFunc func(questions map[string]string) map[string]float64
 
-func (f askerFunc) Ask(_ context.Context, _ string, questions map[string]string) (inference.AskReply, error) {
-	return inference.AskReply{Answers: f(questions)}, nil
+func (f askerFunc) Ask(_ context.Context, _ string, questions map[string]inference.Question) (inference.AskReply, error) {
+	return inference.AskReply{Answers: yesAnswers(f(instructionsOf(questions)))}, nil
 }
 
 func TestAskNode_TopKLeavesPassedThroughCandidates(t *testing.T) {
-	s := node.NewAskNode(&fakeAsker{answer: breaks("no prints", "no globals")}, "", 0.3, 1)
+	s := node.NewAskNode(&fakeAsker{answer: breaks("no prints", "no globals")}, "", node.Question{}, 0.3, 1)
 	var buf bytes.Buffer
 	candidates := []node.Candidate{ruledCandidate("a", "no prints"), ruledCandidate("b", "no globals"), ruledCandidate("c")}
 
@@ -288,10 +311,10 @@ func TestRuleAsk_StopsBetweenSidesWhenCancelled(t *testing.T) {
 
 type sideAsker func(state string, questions map[string]string) (map[string]float64, error)
 
-func (f sideAsker) Ask(_ context.Context, state string, questions map[string]string) (inference.AskReply, error) {
-	answers, err := f(state, questions)
+func (f sideAsker) Ask(_ context.Context, state string, questions map[string]inference.Question) (inference.AskReply, error) {
+	answers, err := f(state, instructionsOf(questions))
 
-	return inference.AskReply{Answers: answers}, err
+	return inference.AskReply{Answers: yesAnswers(answers)}, err
 }
 
 func TestRuleAsk_ASideMissingAnAnswerFails(t *testing.T) {
