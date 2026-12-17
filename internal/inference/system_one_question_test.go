@@ -95,16 +95,20 @@ func TestSystemOneProvider_AskRejectsABadAnswer(t *testing.T) {
 	}
 }
 
-func TestSystemOneProvider_AskAcceptsTheTopLevelAndZero(t *testing.T) {
-	provider := answeringServer(t, `{"answers":{"top":{"score":2},"bottom":{"score":0}}}`, nil)
+func TestSystemOneProvider_AskClampsARoundingErrorPastEitherEnd(t *testing.T) {
+	provider := answeringServer(t, `{"answers":{"top":{"score":2.00000000000009},"bottom":{"score":-1e-12},"yes":{"noul":1.0000000001},"c":{"probabilities":{"breaks":1.0000000001,"follows":0,"unrelated":-1e-12}}}}`, nil)
 
-	reply, err := provider.Ask(t.Context(), "code", map[string]Question{"top": levelQuestion, "bottom": levelQuestion})
+	reply, err := provider.Ask(t.Context(), "code", map[string]Question{"top": levelQuestion, "bottom": levelQuestion, "yes": {Type: QuestionNoul, Instructions: "q"}, "c": toneQuestion})
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
 
-	if reply.Answers["top"].Score != 2 || reply.Answers["bottom"].Score != 0 {
-		t.Errorf("answers = %+v, want the scores at either end of the scale", reply.Answers)
+	if reply.Answers["top"].Score != 2 || reply.Answers["bottom"].Score != 0 || reply.Answers["yes"].Yes != 1 {
+		t.Errorf("answers = %+v, want the scale's ends", reply.Answers)
+	}
+
+	if p := reply.Answers["c"].Probabilities; p["breaks"] != 1 || p["unrelated"] != 0 {
+		t.Errorf("probabilities = %v, want 1 and 0", p)
 	}
 }
 

@@ -235,21 +235,23 @@ func readAnswer(question Question, raw rawAnswer) (Answer, error) {
 			return Answer{}, errors.New("has no score")
 		}
 
-		if *raw.Score < 0 || *raw.Score > top {
+		score, ok := inRange(*raw.Score, top)
+		if !ok {
 			return Answer{}, fmt.Errorf("has score %v, outside 0 to %v", *raw.Score, top)
 		}
 
-		return Answer{Score: *raw.Score}, nil
+		return Answer{Score: score}, nil
 	default:
 		if raw.Noul == nil {
 			return Answer{}, errors.New("has no noul probability")
 		}
 
-		if !isProbability(*raw.Noul) {
+		yes, ok := inRange(*raw.Noul, 1)
+		if !ok {
 			return Answer{}, fmt.Errorf("has noul probability %v, outside 0 to 1", *raw.Noul)
 		}
 
-		return Answer{Yes: *raw.Noul}, nil
+		return Answer{Yes: yes}, nil
 	}
 }
 
@@ -265,17 +267,27 @@ func readChoice(question Question, raw rawAnswer) (Answer, error) {
 			return Answer{}, fmt.Errorf("has no probability for option %q", option)
 		}
 
-		if !isProbability(probability) {
+		clamped, ok := inRange(probability, 1)
+		if !ok {
 			return Answer{}, fmt.Errorf("has probability %v for option %q, outside 0 to 1", probability, option)
 		}
 
-		probabilities[option] = probability
+		probabilities[option] = clamped
 	}
 
 	return Answer{Probabilities: probabilities}, nil
 }
 
-func isProbability(p float64) bool { return p >= 0 && p <= 1 }
+// A server's probabilities add up only to about 1, so a value a rounding error past either end is clamped rather than refused.
+const rangeTolerance = 1e-6
+
+func inRange(v, top float64) (float64, bool) {
+	if v < -rangeTolerance || v > top+rangeTolerance {
+		return 0, false
+	}
+
+	return min(max(v, 0), top), true
+}
 
 func systemOneResponseError(resp *http.Response) *SystemOneError {
 	apiErr := &SystemOneError{Status: resp.StatusCode}
