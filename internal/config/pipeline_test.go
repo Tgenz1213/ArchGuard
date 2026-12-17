@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func TestParsePipeline_DefaultPipeline(t *testing.T) {
 		{Name: "shortlist", Job: JobRank, With: RunnerCosine, Threshold: 0.42, TopK: 5, OnError: OnErrorSkip},
 		{Name: "judge", Job: JobJudge, With: RunnerLLM},
 	}
-	if len(nodes) != len(want) || nodes[0] != want[0] || nodes[1] != want[1] {
+	if !reflect.DeepEqual(nodes, want) {
 		t.Errorf("nodes = %+v, want %+v", nodes, want)
 	}
 }
@@ -114,7 +115,7 @@ func TestParsePipeline_RankSettings(t *testing.T) {
 	}
 
 	want := Node{Name: "rerank", Job: JobRank, With: RunnerCosine, Threshold: 0, TopK: 2, OnError: OnErrorFail}
-	if nodes[1] != want {
+	if !reflect.DeepEqual(nodes[1], want) {
 		t.Errorf("rerank = %+v, want %+v", nodes[1], want)
 	}
 }
@@ -134,7 +135,7 @@ func TestParsePipeline_AskWithPreset(t *testing.T) {
 		Name: "breaks-a-rule", Job: JobAsk, With: RunnerSystemOne, Threshold: 0.3, OnError: OnErrorSkip, BaseURL: DefaultSystemOneBaseURL, Model: "jev-1", Timeout: DefaultSystemOneTimeout,
 		Question: Question{Type: QuestionNoul, ForEach: ForEachRule, Instructions: BreaksARuleInstructions},
 	}
-	if nodes[1] != want {
+	if !reflect.DeepEqual(nodes[1], want) {
 		t.Errorf("ask = %+v, want %+v", nodes[1], want)
 	}
 }
@@ -161,7 +162,7 @@ func TestParsePipeline_AskWithItsOwnQuestion(t *testing.T) {
 		Name: "own", Job: JobAsk, With: RunnerSystemOne, Threshold: 0.6, TopK: 2, OnError: OnErrorFail, BaseURL: DefaultSystemOneBaseURL, Model: "jev-2", Timeout: DefaultSystemOneTimeout,
 		Question: Question{Type: QuestionNoul, ForEach: ForEachRule, Instructions: "Is {rule} broken? {rule} {not a placeholder}"},
 	}
-	if nodes[1] != want {
+	if !reflect.DeepEqual(nodes[1], want) {
 		t.Errorf("ask = %+v, want %+v", nodes[1], want)
 	}
 }
@@ -291,7 +292,7 @@ func TestParsePipeline_Invalid(t *testing.T) {
 		{"key not allowed on judge", "  pipeline:" + shortlistNode + judgeNode + "      on_error: skip\n", []string{`node "judge"`, `"on_error"`, "not allowed"}},
 		{"threshold on an ask node outside keep", pipelineWith(ask + "      preset: breaks-a-rule\n      threshold: 0.5\n"), []string{`node "screen"`, `"threshold"`, "not allowed"}},
 		{"top_k on an ask node outside keep", pipelineWith(ask + "      preset: breaks-a-rule\n      top_k: 2\n"), []string{`node "screen"`, `"top_k"`, "not allowed"}},
-		{"criteria on ask", pipelineWith(ask + "      preset: breaks-a-rule\n      criteria: [a, b]\n"), []string{`node "screen"`, `"criteria"`, "not allowed"}},
+		{"criteria beside a preset", pipelineWith(ask + "      preset: breaks-a-rule\n      criteria: [a, b]\n"), []string{`node "screen"`, "criteria", "beside a preset"}},
 		{"threshold above range", pipelineWith("\n    - name: x\n      job: rank\n      with: cosine\n      threshold: 1.5\n"), []string{`node "x".threshold`, "1.5", "between 0 and 1"}},
 		{"null threshold", pipelineWith("\n    - name: x\n      job: rank\n      with: cosine\n      threshold:\n"), []string{`node "x".threshold`, "number"}},
 		{"zero top_k", pipelineWith("\n    - name: x\n      job: rank\n      with: cosine\n      top_k: 0\n"), []string{`node "x".top_k`, "positive"}},
@@ -303,8 +304,6 @@ func TestParsePipeline_Invalid(t *testing.T) {
 		{"instructions beside a preset", pipelineWith(ask + "      preset: breaks-a-rule\n      instructions: \"{rule}\"\n"), []string{`node "screen"`, "instructions", "beside a preset"}},
 		{"no preset or question", pipelineWith(ask + "      keep:\n        threshold: 0.3\n"), []string{`node "screen"`, "type, for_each and instructions", "type is missing"}},
 		{"missing instructions", pipelineWith(ask + "      type: noul\n      for_each: rule\n      keep:\n        threshold: 0.3\n"), []string{`node "screen"`, "instructions is missing"}},
-		{"choice not supported yet", pipelineWith(ask + "      type: choice\n      for_each: rule\n      instructions: \"{rule}\"\n      keep:\n        threshold: 0.3\n"), []string{`node "screen".type`, `"choice"`, "not supported yet"}},
-		{"score not supported yet", pipelineWith(ask + "      type: score\n      for_each: rule\n      instructions: \"{rule}\"\n      keep:\n        threshold: 0.3\n"), []string{`node "screen".type`, `"score"`, "not supported yet"}},
 		{"unknown type", pipelineWith(ask + "      type: maybe\n      for_each: rule\n      instructions: \"{rule}\"\n      keep:\n        threshold: 0.3\n"), []string{`node "screen".type`, `"maybe"`, "unknown"}},
 		{"unknown for_each", pipelineWith(ask + "      type: noul\n      for_each: file\n      instructions: \"{rule}\"\n      keep:\n        threshold: 0.3\n"), []string{`node "screen".for_each`, `"file"`, "rule, adr"}},
 		{"rule placeholder with for_each adr", pipelineWith(ask + "      type: noul\n      for_each: adr\n      instructions: \"Does this code break {rule} of {adr}?\"\n      keep:\n        threshold: 0.3\n"), []string{`node "screen".instructions`, "{rule}", "for_each: rule"}},

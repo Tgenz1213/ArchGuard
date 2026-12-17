@@ -52,7 +52,7 @@ func NewAsker(asker inference.Asker, recorder Recorder) *Asker {
 }
 
 // Ask records each retry the asker sent as a failed request, so calls count every request, as they do for the other roles.
-func (a *Asker) Ask(ctx context.Context, state string, questions map[string]string) (inference.AskReply, error) {
+func (a *Asker) Ask(ctx context.Context, state string, questions map[string]inference.Question) (inference.AskReply, error) {
 	reply, err := a.asker.Ask(ctx, state, questions)
 
 	for range reply.Retries {

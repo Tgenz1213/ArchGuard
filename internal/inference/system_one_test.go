@@ -27,6 +27,8 @@ func systemOneServer(t *testing.T, handler http.HandlerFunc) *SystemOneProvider 
 	return provider
 }
 
+var oneNoul = map[string]Question{"a": {Type: QuestionNoul, Instructions: "q"}}
+
 func TestSystemOneProvider_AskSendsOneNoulQuestionPerRule(t *testing.T) {
 	var got struct {
 		Model     string `json:"model"`
@@ -49,12 +51,12 @@ func TestSystemOneProvider_AskSendsOneNoulQuestionPerRule(t *testing.T) {
 		}
 	})
 
-	reply, err := provider.Ask(t.Context(), "+fmt.Println(x)", map[string]string{"a": "Does it print?", "b": "Does it panic?"})
+	reply, err := provider.Ask(t.Context(), "+fmt.Println(x)", map[string]Question{"a": {Type: QuestionNoul, Instructions: "Does it print?"}, "b": {Type: QuestionNoul, Instructions: "Does it panic?"}})
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
 
-	if reply.Answers["a"] != 0.91 || reply.Answers["b"] != 0.04 || len(reply.Answers) != 2 {
+	if reply.Answers["a"].Yes != 0.91 || reply.Answers["b"].Yes != 0.04 || len(reply.Answers) != 2 {
 		t.Errorf("reply.Answers = %v, want a=0.91 b=0.04", reply.Answers)
 	}
 
@@ -87,8 +89,8 @@ func TestSystemOneProvider_AskRetriesRateLimitsAndOverload(t *testing.T) {
 				}
 			})
 
-			reply, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
-			if err != nil || reply.Answers["a"] != 0.5 {
+			reply, err := provider.Ask(t.Context(), "code", oneNoul)
+			if err != nil || reply.Answers["a"].Yes != 0.5 {
 				t.Fatalf("Ask = %v, %v; want the third attempt's answer", reply.Answers, err)
 			}
 
@@ -107,7 +109,7 @@ func TestSystemOneProvider_AskGivesUpAfterMaxRetries(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
 
-	_, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
+	_, err := provider.Ask(t.Context(), "code", oneNoul)
 
 	var apiErr *SystemOneError
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests {
@@ -149,7 +151,7 @@ func TestSystemOneProvider_AskDoesNotRetryOtherErrors(t *testing.T) {
 				}
 			})
 
-			_, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
+			_, err := provider.Ask(t.Context(), "code", oneNoul)
 
 			var apiErr *SystemOneError
 			if !errors.As(err, &apiErr) || apiErr.Status != tt.status {
@@ -178,7 +180,7 @@ func TestSystemOneProvider_AskRejectsAnAnswerWithoutAProbability(t *testing.T) {
 		}
 	})
 
-	if _, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"}); err == nil {
+	if _, err := provider.Ask(t.Context(), "code", oneNoul); err == nil {
 		t.Fatal("expected an error for an answer with no noul probability")
 	}
 }
@@ -200,7 +202,7 @@ func TestSystemOneProvider_AskReportsUsage(t *testing.T) {
 		}
 	})
 
-	reply, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
+	reply, err := provider.Ask(t.Context(), "code", oneNoul)
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
@@ -217,7 +219,7 @@ func TestSystemOneProvider_AskMarksMissingUsageUnreported(t *testing.T) {
 		}
 	})
 
-	reply, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
+	reply, err := provider.Ask(t.Context(), "code", oneNoul)
 	if err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
@@ -234,7 +236,7 @@ func TestSystemOneProvider_AskTreatsATruncatedAnswerAsTooLarge(t *testing.T) {
 		}
 	})
 
-	reply, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
+	reply, err := provider.Ask(t.Context(), "code", oneNoul)
 	if !errors.Is(err, ErrInputTooLarge) {
 		t.Fatalf("err = %v, want ErrInputTooLarge", err)
 	}
@@ -261,7 +263,7 @@ func TestSystemOneProvider_AskSendsNoAuthorizationWithoutAKey(t *testing.T) {
 		t.Fatalf("NewSystemOneProvider: %v", err)
 	}
 
-	if _, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"}); err != nil {
+	if _, err := provider.Ask(t.Context(), "code", oneNoul); err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
 
@@ -287,7 +289,7 @@ func TestSystemOneProvider_AskJoinsTheEndpointToAPathPrefix(t *testing.T) {
 		t.Fatalf("NewSystemOneProvider: %v", err)
 	}
 
-	if _, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"}); err != nil {
+	if _, err := provider.Ask(t.Context(), "code", oneNoul); err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
 
@@ -309,7 +311,7 @@ func TestSystemOneProvider_AskStopsAtTheTimeout(t *testing.T) {
 		t.Fatalf("NewSystemOneProvider: %v", err)
 	}
 
-	_, err = provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
+	_, err = provider.Ask(t.Context(), "code", oneNoul)
 	if err == nil || errors.Is(err, ErrInputTooLarge) || errors.Is(err, ErrKeyRejected) {
 		t.Fatalf("err = %v, want a plain timeout failure", err)
 	}
@@ -335,7 +337,7 @@ func TestSystemOneProvider_AskReportsItsRetries(t *testing.T) {
 		}
 	})
 
-	reply, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
+	reply, err := provider.Ask(t.Context(), "code", oneNoul)
 	if err != nil || reply.Retries != 2 {
 		t.Fatalf("Ask = %+v, %v; want an answer after 2 retries", reply, err)
 	}
@@ -356,7 +358,7 @@ func TestSystemOneProvider_AskGivesUpWhenRetryAfterOutlastsTheTimeout(t *testing
 		t.Fatalf("NewSystemOneProvider: %v", err)
 	}
 
-	_, err = provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
+	_, err = provider.Ask(t.Context(), "code", oneNoul)
 
 	var apiErr *SystemOneError
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests {
@@ -384,7 +386,7 @@ func TestSystemOneProvider_AskBacksOffBeyondTheTimeoutWithoutRetryAfter(t *testi
 	provider.client.Timeout = time.Second
 	provider.retryWait = 2 * time.Second
 
-	if _, err := provider.Ask(t.Context(), "code", map[string]string{"a": "q"}); err != nil {
+	if _, err := provider.Ask(t.Context(), "code", oneNoul); err != nil {
 		t.Fatalf("Ask: %v; want its own backoff to keep retrying however long it waits", err)
 	}
 }
@@ -407,7 +409,7 @@ func TestSystemOneProvider_AskDoesNotFollowARedirect(t *testing.T) {
 		t.Fatalf("NewSystemOneProvider: %v", err)
 	}
 
-	_, err = provider.Ask(t.Context(), "code", map[string]string{"a": "q"})
+	_, err = provider.Ask(t.Context(), "code", oneNoul)
 
 	var apiErr *SystemOneError
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTemporaryRedirect || !strings.Contains(err.Error(), target.URL) || !strings.Contains(err.Error(), "base_url") {

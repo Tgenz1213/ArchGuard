@@ -12,9 +12,11 @@ import (
 )
 
 const (
-	QuestionNoul = "noul"
-	ForEachRule  = "rule"
-	ForEachADR   = "adr"
+	QuestionNoul   = "noul"
+	QuestionChoice = "choice"
+	QuestionScore  = "score"
+	ForEachRule    = "rule"
+	ForEachADR     = "adr"
 )
 
 const (
@@ -46,7 +48,7 @@ var (
 	}
 	keysForJob = map[string][]string{
 		JobRank:    {"name", "job", "with", "threshold", "top_k", "on_error"},
-		JobAsk:     {"name", "job", "with", "base_url", "model", "timeout", "preset", "type", "for_each", "instructions", "keep", "on_error"},
+		JobAsk:     {"name", "job", "with", "base_url", "model", "timeout", "preset", "type", "for_each", "instructions", "criteria", "keep", "on_error"},
 		JobJudge:   {"name", "job", "with", "llm"},
 		JobSuggest: {"name", "job", "with", "llm"},
 	}
@@ -253,7 +255,7 @@ func (n *Node) decodeQuestion(prefix string, fields map[string]yaml.Node) error 
 		return n.decodeOwnQuestion(prefix, fields)
 	}
 
-	for _, key := range []string{"type", "for_each", "instructions"} {
+	for _, key := range []string{"type", "for_each", "instructions", "criteria"} {
 		if _, ok := fields[key]; ok {
 			return fmt.Errorf("%s: %s can't be set beside a preset", prefix, key)
 		}
@@ -286,7 +288,7 @@ func (n *Node) decodeOwnQuestion(prefix string, fields map[string]yaml.Node) err
 	}
 
 	var err error
-	if n.Question.Type, err = decodeSupported(prefix, "type", fields, []string{QuestionNoul}, []string{"choice", "score"}); err != nil {
+	if n.Question.Type, err = decodeSupported(prefix, "type", fields, []string{QuestionNoul, QuestionChoice, QuestionScore}, nil); err != nil {
 		return err
 	}
 
@@ -299,6 +301,14 @@ func (n *Node) decodeOwnQuestion(prefix string, fields map[string]yaml.Node) err
 		return err
 	}
 
+	if err := n.checkInstructions(prefix); err != nil {
+		return err
+	}
+
+	return n.decodeCriteria(prefix, fields)
+}
+
+func (n *Node) checkInstructions(prefix string) error {
 	const code = "the code is what is asked about; write \"this code\" instead"
 
 	if n.Question.ForEach == ForEachADR {
@@ -358,64 +368,6 @@ func checkPlaceholders(prefix, instructions string, required []string, misplaced
 		if !found[name] {
 			return fmt.Errorf("%s.instructions: must contain {%s}", prefix, name)
 		}
-	}
-
-	return nil
-}
-
-func (n *Node) decodeKeep(prefix string, fields map[string]yaml.Node) error {
-	_, hasPreset := fields["preset"]
-
-	value, ok := fields["keep"]
-	if !ok {
-		if hasPreset {
-			return nil
-		}
-
-		return fmt.Errorf("%s: keep.threshold is required without a preset", prefix)
-	}
-
-	keepPrefix := prefix + ".keep"
-
-	keep := resolveAlias(&value)
-	if keep.Kind != yaml.MappingNode {
-		return fmt.Errorf("%s: must be a mapping with threshold and top_k keys", keepPrefix)
-	}
-
-	keepFields, err := decodeFields(keepPrefix, keep)
-	if err != nil {
-		return err
-	}
-
-	if err := checkKeys(keepPrefix, keepFields, []string{"threshold", "top_k"}); err != nil {
-		return err
-	}
-
-	return n.decodeKeepFields(keepPrefix, keepFields, hasPreset)
-}
-
-func (n *Node) decodeKeepFields(prefix string, fields map[string]yaml.Node, hasPreset bool) error {
-	value, ok := fields["threshold"]
-	if !ok && !hasPreset {
-		return fmt.Errorf("%s: threshold is required without a preset", prefix)
-	}
-
-	if ok {
-		threshold, err := decodeThreshold(prefix, resolveAlias(&value))
-		if err != nil {
-			return err
-		}
-
-		n.Threshold = *threshold
-	}
-
-	if value, ok := fields["top_k"]; ok {
-		topK, err := decodeTopK(prefix, resolveAlias(&value))
-		if err != nil {
-			return err
-		}
-
-		n.TopK = *topK
 	}
 
 	return nil

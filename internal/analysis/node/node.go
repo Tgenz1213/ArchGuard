@@ -49,6 +49,8 @@ type Node struct {
 	PassThroughOnSkip bool
 	// Dropping every candidate means the node found nothing worth judging, not that none were relevant.
 	Screens bool
+	// MinName is a score node's lowest kept level, which --debug names in place of a threshold.
+	MinName string
 }
 
 // Skipped is a node error the node recovered from by passing its candidates on unchanged.
@@ -166,7 +168,7 @@ func (s Node) report(debug Debug, d decision) {
 	}
 
 	if s.ListRejected {
-		reportEachRejected(debug, d)
+		s.reportEachRejected(debug, d)
 		return
 	}
 
@@ -176,7 +178,7 @@ func (s Node) report(debug Debug, d decision) {
 			thresholds[i] = d.floor.For(candidate.ADR)
 		}
 
-		debug.Debug("Below threshold: %d ADR(s), %s (%s)", len(d.below), spread("score", scoresOf(d.below)), spread("threshold", thresholds))
+		debug.Debug("Below threshold: %d ADR(s), %s (%s)", len(d.below), spread("score", scoresOf(d.below)), s.floorText(thresholds))
 	}
 
 	if cut := d.cut(); len(cut) > 0 {
@@ -184,13 +186,13 @@ func (s Node) report(debug Debug, d decision) {
 	}
 }
 
-func reportEachRejected(debug Debug, d decision) {
+func (s Node) reportEachRejected(debug Debug, d decision) {
 	for _, candidate := range d.below {
 		debug.Debug(
-			"Below threshold: %s (score %.2f < threshold %.2f)",
+			"Below threshold: %s (score %.2f < %s)",
 			candidate.ADR.Title,
 			candidate.Score,
-			d.floor.For(candidate.ADR),
+			s.floorText([]float64{d.floor.For(candidate.ADR)}),
 		)
 	}
 
@@ -203,6 +205,15 @@ func reportEachRejected(debug Debug, d decision) {
 			len(d.qualifying),
 		)
 	}
+}
+
+// floorText prints "threshold 0.30", or "min loosely, from 0.50" for a score node.
+func (s Node) floorText(floors []float64) string {
+	if s.MinName != "" {
+		return fmt.Sprintf("min %s, from %.2f", s.MinName, slices.Min(floors))
+	}
+
+	return spread("threshold", floors)
 }
 
 func scoresOf(candidates []Candidate) []float64 {

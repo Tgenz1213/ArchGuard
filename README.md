@@ -216,7 +216,7 @@ Each node has a `name`, a `job` and a runner in `with`. The name is what `--debu
 | `job` | `with` | What it does | Settings |
 |---|---|---|---|
 | `rank` | `cosine` | Keeps the ADRs whose embedding similarity is at or above `threshold`, best first, at most `top_k`. | `threshold`, `top_k`, `on_error` |
-| `ask` | `system-one` | Asks a System One model, such as hosted Jev or a local Kev, a question about each rule of each ADR, or about each ADR, and keeps the ADRs that pass (see [Asking System One models](#asking-system-one-models)). | `preset`, or `type`, `for_each` and `instructions`; `keep`, `base_url`, `model`, `timeout`, `on_error` |
+| `ask` | `system-one` | Asks a System One model, such as hosted Jev or a local Kev, a question about each rule of each ADR, or about each ADR, and keeps the ADRs that pass (see [Asking System One models](#asking-system-one-models)). | `preset`, or `type`, `for_each` and `instructions` (and `criteria` for `choice` and `score`); `keep`, `base_url`, `model`, `timeout`, `on_error` |
 | `judge` | `llm` | Judges each ADR that is left and reports the violations, with the `llm` block or the node's own (see [A second LLM](#a-second-llm)). | `llm` |
 | `suggest` | `llm` | Under `--suggest-fixes`, writes the fix suggestions, with the `llm` block or the node's own (see [A second LLM](#a-second-llm)). | `llm` |
 
@@ -236,7 +236,7 @@ A config written for an older release has `analysis.pipeline` as a mapping of `r
 
 #### Asking System One models
 
-An `ask` node with `with: system-one` sends each file to a server that speaks [TypeSafe's System One API](https://api.typesafe.ai/openapi.json) before any LLM judgment. That is [TypeSafe's hosted Jev](https://docs.typesafe.ai/api) by default, or a server you run yourself, such as [Kev](https://github.com/jaredpalmer/kev). The model answers yes/no questions with a probability. For each file, it is asked one question per [screening rule](#screening-rules) of every candidate ADR that has rules: does this code break the rule? An ADR whose likeliest-broken rule scores at or above `keep.threshold` goes on to LLM judgment; the rest are dropped without an LLM call. The model gives no reasoning, so every reported violation still comes from the LLM, with its reasoning and quoted code.
+An `ask` node with `with: system-one` sends each file to a server that speaks [TypeSafe's System One API](https://api.typesafe.ai/openapi.json) before any LLM judgment. That is [TypeSafe's hosted Jev](https://docs.typesafe.ai/api) by default, or a server you run yourself, such as [Kev](https://github.com/jaredpalmer/kev). The model answers yes/no questions with a probability; it can also [choose between named options or rate on a scale](#choice-and-score-questions). With the preset below, for each file, it is asked one question per [screening rule](#screening-rules) of every candidate ADR that has rules: does this code break the rule? An ADR whose likeliest-broken rule scores at or above `keep.threshold` goes on to LLM judgment; the rest are dropped without an LLM call. The model gives no reasoning, so every reported violation still comes from the LLM, with its reasoning and quoted code.
 
 ```yaml
 system_one: # Optional; these are the defaults. A node's own base_url, model or timeout overrides each one
@@ -283,14 +283,14 @@ system_one:
 - **Kev's 0.8B, 4B and 9B models are validated only up to 8,192 tokens,** the 27B up to 65,536. Kev refuses a longer file, and that refusal is handled like any file over the model's limit (see below). A Kev started with `KEV_TRUNCATE_STATES=1` reads only the start of a long file instead; ArchGuard never keeps an answer about half a file, so it handles that answer the same way.
 - **Kev needs no key** unless it was started with `KEV_API_KEY` (see the key below).
 
-- **The question.** `preset: breaks-a-rule` asks `Does this code break the following rule? {rule}` with a `keep.threshold` of `0.3`. Without a preset, set all of `type: noul` (a yes/no question), `for_each: rule` and `instructions`, which must contain `{rule}`; `{rule}` is replaced by the rule and its examples. Setting `type`, `for_each` or `instructions` beside a preset is an error. Other question types aren't supported yet.
+- **The question.** `preset: breaks-a-rule` asks `Does this code break the following rule? {rule}` with a `keep.threshold` of `0.3`. Without a preset, set all of `type`, `for_each: rule` and `instructions`, which must contain `{rule}`; `{rule}` is replaced by the rule and its examples. `type` is `noul` (a yes/no question), `choice` or `score` (see [Choice and score questions](#choice-and-score-questions)). Setting `type`, `for_each`, `instructions` or `criteria` beside a preset is an error.
 - **Asking about each ADR.** With `for_each: adr`, the model is asked one question per candidate ADR instead of per rule, in one call per file (two under `--since`, one per side). The model reads the file, as it does per rule, and each question carries one candidate ADR's text. `instructions` must contain `{adr}`, which is replaced by that text, and can't contain `{rule}`; with `for_each: rule`, `{rule}` is required and `{adr}` isn't allowed. Neither allows `{code}`: the file is what every question is about, so write "this code". An ADR scores its answer, the higher of the two sides under `--since`, and the node keeps the ADRs at or above `keep.threshold`, best first, at most `keep.top_k`, so it can rerank as well as filter. ADRs without rules are asked about too.
 - **`preset: governs`** asks `Is this code governed by the following decision? {adr}` per ADR, with a `keep.threshold` of `0.5` and a `keep.top_k` of `3`. `keep`, `base_url`, `model`, `timeout` and `on_error` can be set beside it. Put it after a wide shortlist, for example a `rank` node with `top_k: 10`, so the model reranks what cosine similarity found.
 - **A first `ask` node defaults to `on_error: fail`,** and `on_error: skip` on it is an error, since passing every candidate on would send every ADR whose scope matches to the LLM. A later `ask` node defaults to `skip`.
 - **Every candidate ADR is asked about in one call.** The ADRs count against the model's question budget (see below), not the file's, so a shortlist of about ten ADRs fits easily. As the first node, it gets every ADR whose scope matches the file, so use it first only when few ADRs match each file.
 - **A file with no text** is governed by no ADR, so a `for_each: adr` node keeps none of its candidates.
 - **A yes must mean the ADR is worth judging.** With `for_each: rule`, an ADR scores its highest answer across its rules, and the node keeps it when that score is at or above `keep.threshold`. Nothing checks which way your question points. A question like `Does this code follow the rule? {rule}` turns the node around: it keeps an ADR whenever the code follows any one of its rules, and drops it, with no error, when the code breaks every rule it has. Ask whether the code breaks or may break the rule.
-- **`keep`** takes `threshold`, the lowest probability of yes that keeps an ADR, and an optional `top_k`. `keep.threshold` is required without a preset. Start low: on this repository's ADRs, a broken rule scored as low as 0.63 in a large file while compliant code scored about 0.13, so `0.3` keeps recall high; tune from there with `--debug`. Unset, `top_k` keeps every ADR that clears the threshold.
+- **`keep`** on a `noul` question takes `threshold`, the lowest probability of yes that keeps an ADR, and an optional `top_k`. `keep.threshold` is required without a preset. Start low: on this repository's ADRs, a broken rule scored as low as 0.63 in a large file while compliant code scored about 0.13, so `0.3` keeps recall high; tune from there with `--debug`. Unset, `top_k` keeps every ADR that clears the threshold.
 - **File content goes to the server.** With hosted Jev, that is TypeSafe. The model receives what the LLM would judge. When that is a diff, under `--since` or for an oversized file, it is asked about the code before the change (its unchanged and removed lines) and after it (its unchanged and added lines), each as plain text without `+`/`-` markers, in two calls. An ADR that clears the threshold on either side is kept, so removing code a rule requires is still caught. A side that doesn't exist, such as the before side of a new file, isn't sent.
 - **The API key** is read from the `ARCHGUARD_SYSTEM_ONE_API_KEY` environment variable, never from `archguard.yaml`. A node whose server is the key's origin (below) needs it, so with hosted Jev a missing key stops `archguard check` at startup with exit code 3; any other server, such as a local Kev with no key, runs without it. `archguard index` doesn't read it.
 - **The key goes to one server only:** hosted Jev's origin, `https://api.typesafe.ai`, unless `ARCHGUARD_SYSTEM_ONE_KEY_ORIGIN` names another origin, such as `http://127.0.0.1:8009` for a Kev started with `KEV_API_KEY`. An origin is a scheme, host and port together, so a node whose `base_url` has a different one sends no key. The origin comes from the environment, never from `archguard.yaml` or a `.env` file, so a pull request that edits the config or adds a `.env` can't send a CI secret somewhere else. A `.env` that sets it gets a warning and is ignored for that variable. `ARCHGUARD_SYSTEM_ONE_KEY_ORIGIN` must be an `http` or `https` origin with no path, and a key set for a plain-`http` origin that isn't this machine (`localhost`, `127.0.0.0/8` or `::1`) stops `archguard check` at startup with exit code 3.
@@ -301,6 +301,54 @@ system_one:
 - **When the server fails** (an error response, a refused connection, a timeout, or a file over the model's size limit), `on_error: skip`, the default after a `rank` node, prints a warning and passes every candidate on to the LLM, so the check costs more but misses nothing. `on_error: fail` fails the check (see below); a file over the size limit is `precondition_not_met`, any other failure `unavailable`. A rate-limited (`429`) or overloaded (`529`) response is retried with backoff before it counts as a failure, unless the server asks to wait longer than `timeout`.
 - **Hosted Jev's size limits,** measured on 2026-11-05 with `jev-latest`, may change with the model: the file text (each side, for a diff) can be about 32k tokens, and the questions (every rule of every candidate ADR, with its examples) have a separate budget that took 200k characters but not 600k. 1280 questions in one call passed. Every question is sent in one call per side, so a large rule set isn't split across calls. Over a limit, the warning or failure is printed under the file's name and says the file or its rules (or, with `for_each: adr`, its candidate ADRs) are over the model's input limit, because the server's error doesn't say which. A skipped `ask` node isn't listed in the report or `--format json`; only the printed warning names the file.
 - **Write rules the model can check literally.** A rule naming one concrete condition (`Code MUST NOT print to stdout`) screens well; one that names files or packages that later move, or bundles several conditions, scores poorly on compliant and violating code alike.
+
+##### Choice and score questions
+
+Besides `noul`, an `ask` node can ask a `choice` or a `score` question, for each rule or each ADR like any other. Each one sets `criteria` and keeps ADRs by its own `keep` keys.
+
+```yaml
+    - name: relation
+      job: ask
+      with: system-one
+      type: choice # The model gives a probability for each option
+      for_each: adr
+      instructions: "How does this code relate to the following decision? {adr}"
+      criteria:
+        breaks: the code goes against the decision
+        risks: the code may go against the decision
+        follows: the code follows the decision
+        unrelated: the decision doesn't apply to this code
+      keep:
+        options: [breaks, risks] # Their probabilities are added up
+        threshold: 0.5
+        top_k: 3
+
+    - name: relevance
+      job: ask
+      with: system-one
+      type: score # The model places the code on a scale of levels
+      for_each: rule
+      instructions: "How much does the following rule apply to this code? {rule}"
+      criteria: # Lowest first
+        - none: the rule doesn't apply to this code
+        - loosely: the code touches what the rule is about
+        - directly: the rule governs this code
+      keep:
+        min: loosely
+```
+
+| `type` | `criteria` | `keep` |
+|---|---|---|
+| `noul` | none | `threshold` (required), `top_k` |
+| `choice` | a mapping of 2 to 255 option names to descriptions | `options` (required), `threshold` (required), `top_k` |
+| `score` | a list of 2 to 10 levels, lowest first, each written `name: description` | `min` (required), `top_k` |
+
+- **A `choice` ADR scores the probabilities of `keep.options` added up,** and is kept at or above `keep.threshold`. `keep.options` must name options in `criteria` and leave at least one out, since every option together always adds up to about 1.
+- **A `score` ADR scores a number from 0 (the lowest level) to the top level's position,** for example 1.7 between `loosely` (1) and `directly` (2), because the model's answer is weighted across the levels. A score counts as its nearest level, so `min: loosely` keeps an ADR scoring 0.5 or more, and `min: directly` one scoring 1.5 or more. `keep.min` must name a level in `criteria` other than the lowest, which would keep every ADR. `score` stops at 10 levels, hosted Jev's limit, even though Kev takes more, so one pipeline runs on both.
+- **Point the question the right way.** A `noul` question keeps the yes side, a `choice` keeps the options you list, and a `score` keeps the high end, so write the levels from "isn't worth judging" up to "is worth judging". Nothing checks the direction.
+- **Option and level names and descriptions are sent as written.** Placeholders like `{rule}` or `{adr}` are only replaced in `instructions`, so a placeholder in `criteria` stops `archguard check` with exit code 3. So do a missing or empty `criteria`, a count outside the limits, a repeated name, and a `keep` key that doesn't belong to the node's `type`, such as `keep.threshold` on a `score` node.
+- **The criteria count against the question budget.** Every question of a node is asked in one call, and each carries its type's whole `criteria`, so long descriptions on many rules add up (see the size limits above).
+- **`--debug`** prints a `score` node's floor by its level, as `min loosely, from 0.50`.
 
 #### A second LLM
 

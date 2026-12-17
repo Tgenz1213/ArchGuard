@@ -1,7 +1,8 @@
 /*
 Package inference talks to the model providers: Ollama, OpenAI, Gemini, Claude
 and Voyage, and to System One servers, such as hosted Jev or a local Kev,
-which answer yes/no questions about a text.
+which answer questions about a text: yes/no, a choice between named options,
+or a score on a scale of levels.
 
 Chat, embedding and asking are separate roles. A provider implements only the
 roles its vendor offers, so Claude only chats, Voyage only embeds and a System

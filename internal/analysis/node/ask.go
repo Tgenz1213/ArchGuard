@@ -27,17 +27,53 @@ func (e *inputTooLargeError) Error() string {
 
 func (e *inputTooLargeError) Unwrap() error { return e.err }
 
+// Question is what an ask node asks beside its instructions, and how an answer becomes a score. Its zero value asks yes/no.
+type Question struct {
+	Type    string
+	Options map[string]string
+	Levels  []inference.Level
+	// The choice options whose probabilities add up to the score.
+	Keep []string
+}
+
+func (q Question) asked(instructions string) inference.Question {
+	kind := q.Type
+	if kind == "" {
+		kind = inference.QuestionNoul
+	}
+
+	return inference.Question{Type: kind, Instructions: instructions, Options: q.Options, Levels: q.Levels}
+}
+
+// value scores one answer: the probability of yes, the kept options' probabilities added up, or the score itself.
+func (q Question) value(answer inference.Answer) float64 {
+	switch q.Type {
+	case inference.QuestionChoice:
+		total := 0.0
+		for _, option := range q.Keep {
+			total += answer.Probabilities[option]
+		}
+
+		return total
+	case inference.QuestionScore:
+		return answer.Score
+	default:
+		return answer.Yes
+	}
+}
+
 // RuleAsk scores a candidate by its likeliest-broken rule; a candidate with no rules passes through.
 type RuleAsk struct {
 	Asker inference.Asker
 	// Asked once per rule with {rule} replaced; empty asks the breaks-a-rule preset's question.
 	Instructions string
+	Question     Question
 }
 
 func (r *RuleAsk) Score(ctx context.Context, file File, _ Debug, candidates []Candidate) ([]float64, error) {
 	scores := unscoredByThisNode(len(candidates))
 
-	asked, owner := ruleQuestions(r.instructions(), candidates)
+	asked, owner := ruleQuestions(r.instructions(), r.Question, candidates)
 	if len(asked) == 0 {
 		return scores, nil
 	}
@@ -47,15 +83,15 @@ func (r *RuleAsk) Score(ctx context.Context, file File, _ Debug, candidates []Ca
 		return scores, nil
 	}
 
-	answers, err := askEachSide(ctx, r.Asker, sides, asked, "rules")
+	answers, err := r.Question.askEachSide(ctx, r.Asker, sides, asked, "rules")
 	if err != nil {
 		return nil, err
 	}
 
 	for name, candidate := range owner {
-		probability := answers[name]
-		if math.IsInf(scores[candidate], 1) || probability > scores[candidate] {
-			scores[candidate] = probability
+		value := answers[name]
+		if math.IsInf(scores[candidate], 1) || value > scores[candidate] {
+			scores[candidate] = value
 		}
 	}
 
@@ -66,9 +102,10 @@ func nonBlankSides(file File) []string {
 	return slices.DeleteFunc(slices.Clone(file.Sides()), func(side string) bool { return strings.TrimSpace(side) == "" })
 }
 
-// askEachSide asks every question about each side and keeps each question's higher answer, so what a change removes still counts.
+// askEachSide asks every question about each side and keeps each question's higher value, so what a change removes still counts.
+// Each side's answer becomes a value before the two are compared, so a choice never adds up options from different answers.
 // Every side must answer every question; one side never fills in for the other.
-func askEachSide(ctx context.Context, asker inference.Asker, sides []string, questions map[string]string, alongside string) (map[string]float64, error) {
+func (q Question) askEachSide(ctx context.Context, asker inference.Asker, sides []string, questions map[string]inference.Question, alongside string) (map[string]float64, error) {
 	highest := make(map[string]float64, len(questions))
 
 	for _, side := range sides {
@@ -82,13 +119,14 @@ func askEachSide(ctx context.Context, asker inference.Asker, sides []string, que
 		}
 
 		for name := range questions {
-			probability, ok := reply.Answers[name]
+			answer, ok := reply.Answers[name]
 			if !ok {
 				return nil, &Error{Action: askAction, Err: fmt.Errorf("no answer for question %s", name)}
 			}
 
-			if previous, seen := highest[name]; !seen || probability > previous {
-				highest[name] = probability
+			v := q.value(answer)
+			if previous, seen := highest[name]; !seen || v > previous {
+				highest[name] = v
 			}
 		}
 	}
@@ -104,20 +142,20 @@ func (r *RuleAsk) instructions() string {
 	return r.Instructions
 }
 
-// ruleQuestions returns each question's text and the index of the candidate it asks about, both by question name.
-func ruleQuestions(instructions string, candidates []Candidate) (map[string]string, map[string]int) {
-	texts := make(map[string]string)
+// ruleQuestions returns each question and the index of the candidate it asks about, both by question name.
+func ruleQuestions(instructions string, question Question, candidates []Candidate) (map[string]inference.Question, map[string]int) {
+	asked := make(map[string]inference.Question)
 	owner := make(map[string]int)
 
 	for i, candidate := range candidates {
 		for j, rule := range candidate.ADR.Rules {
 			name := fmt.Sprintf("adr%d_rule%d", i, j)
-			texts[name] = strings.ReplaceAll(instructions, "{rule}", ruleText(rule))
+			asked[name] = question.asked(strings.ReplaceAll(instructions, "{rule}", ruleText(rule)))
 			owner[name] = i
 		}
 	}
 
-	return texts, owner
+	return asked, owner
 }
 
 func unscoredByThisNode(n int) []float64 {
@@ -157,10 +195,10 @@ func askError(err error, alongside string) error {
 	return &Error{Action: askAction, Err: err}
 }
 
-func NewAskNode(asker inference.Asker, instructions string, threshold float64, topK int) Node {
+func NewAskNode(asker inference.Asker, instructions string, question Question, threshold float64, topK int) Node {
 	return Node{
 		Name:              "ask",
-		Scorer:            &RuleAsk{Asker: asker, Instructions: instructions},
+		Scorer:            &RuleAsk{Asker: asker, Instructions: instructions, Question: question},
 		Min:               FixedMin(threshold),
 		MaxKeep:           topK,
 		PassThroughOnSkip: true,

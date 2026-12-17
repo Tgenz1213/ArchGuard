@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 const governsNode = `
     - name: governs
@@ -20,7 +23,7 @@ func TestParsePipeline_GovernsPreset(t *testing.T) {
 		BaseURL: DefaultSystemOneBaseURL, Model: DefaultSystemOneModel, Timeout: DefaultSystemOneTimeout,
 		Question: Question{Type: QuestionNoul, ForEach: ForEachADR, Instructions: GovernsInstructions},
 	}
-	if nodes[1] != want {
+	if !reflect.DeepEqual(nodes[1], want) {
 		t.Errorf("governs = %+v, want %+v", nodes[1], want)
 	}
 }
@@ -51,7 +54,7 @@ func TestParsePipeline_AskPerADRWithItsOwnQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := nodes[1].Question; got != (Question{Type: QuestionNoul, ForEach: ForEachADR, Instructions: "Does this decision apply to this code? {adr}"}) {
+	if got := nodes[1].Question; !reflect.DeepEqual(got, Question{Type: QuestionNoul, ForEach: ForEachADR, Instructions: "Does this decision apply to this code? {adr}"}) {
 		t.Errorf("question = %+v", got)
 	}
 

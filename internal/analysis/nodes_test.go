@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/tgenz1213/archguard/internal/analysis"
@@ -101,6 +102,42 @@ func TestBuildPipeline_AskNodeScreensWithItsInstructions(t *testing.T) {
 
 	if got := built.Min.For(&index.ADR{}); got != 0.4 {
 		t.Errorf("threshold = %v, want 0.4", got)
+	}
+}
+
+func TestBuildPipeline_AskNodeCarriesItsQuestionTypeAndKeep(t *testing.T) {
+	choose := config.Node{
+		Name: "choose", Job: config.JobAsk, With: config.RunnerSystemOne, Threshold: 0.6, KeepOptions: []string{"breaks"},
+		Question: config.Question{Type: config.QuestionChoice, ForEach: config.ForEachADR, Instructions: "Which? {adr}", Options: map[string]string{"breaks": "b", "follows": "f"}},
+	}
+	rate := config.Node{
+		Name: "rate", Job: config.JobAsk, With: config.RunnerSystemOne, Threshold: 1.5, KeepMin: "directly",
+		Question: config.Question{Type: config.QuestionScore, ForEach: config.ForEachRule, Instructions: "How much? {rule}", Levels: []config.Level{{Name: "none", Description: "n"}, {Name: "loosely", Description: "l"}, {Name: "directly", Description: "d"}}},
+	}
+	nodes := buildPipeline(t, config.Node{Name: "shortlist", Job: config.JobRank, With: config.RunnerCosine, TopK: 5}, choose, rate, judgeNode)
+
+	chooser, ok := nodes[1].Scorer.(*node.ADRAsk)
+	if !ok {
+		t.Fatalf("scorer = %T, want *node.ADRAsk", nodes[1].Scorer)
+	}
+
+	wantChoice := node.Question{Type: inference.QuestionChoice, Options: map[string]string{"breaks": "b", "follows": "f"}, Keep: []string{"breaks"}}
+	if !reflect.DeepEqual(chooser.Question, wantChoice) || nodes[1].MinName != "" {
+		t.Errorf("choice question = %+v, min name %q", chooser.Question, nodes[1].MinName)
+	}
+
+	rater, ok := nodes[2].Scorer.(*node.RuleAsk)
+	if !ok {
+		t.Fatalf("scorer = %T, want *node.RuleAsk", nodes[2].Scorer)
+	}
+
+	wantLevels := []inference.Level{{Name: "none", Description: "n"}, {Name: "loosely", Description: "l"}, {Name: "directly", Description: "d"}}
+	if rater.Question.Type != inference.QuestionScore || !reflect.DeepEqual(rater.Question.Levels, wantLevels) || nodes[2].MinName != "directly" {
+		t.Errorf("score question = %+v, min name %q", rater.Question, nodes[2].MinName)
+	}
+
+	if got := nodes[2].Min.For(&index.ADR{}); got != 1.5 {
+		t.Errorf("score floor = %v, want 1.5", got)
 	}
 }
 

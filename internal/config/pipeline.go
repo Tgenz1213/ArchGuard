@@ -68,13 +68,25 @@ type Node struct {
 	Model     string
 	Timeout   time.Duration
 	Question  Question
-	LLM       LLMConfig
+	// A choice node's options whose probabilities add up to its score.
+	KeepOptions []string
+	// A score node's lowest level to keep; Threshold holds its number minus 0.5, so a score counts as its nearest level.
+	KeepMin string
+	LLM     LLMConfig
 }
 
+// Options are a choice question's names and descriptions; Levels are a score question's scale, lowest first.
 type Question struct {
 	Type         string
 	ForEach      string
 	Instructions string
+	Options      map[string]string
+	Levels       []Level
+}
+
+type Level struct {
+	Name        string
+	Description string
 }
 
 // ParsePipeline validates analysis.pipeline and the system_one block. LoadConfig never does, so commands other than check run on any pipeline.

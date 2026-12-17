@@ -186,8 +186,12 @@ func TestGenerateConfig_AskExampleParsesWhenUncommented(t *testing.T) {
 		t.Fatalf("uncommented pipeline is invalid: %v", err)
 	}
 
-	if len(nodes) != 3 || nodes[1].Name != "breaks-a-rule" || nodes[1].With != config.RunnerSystemOne || nodes[2].Job != config.JobJudge {
-		t.Errorf("nodes = %+v, want the ask example between the shortlist and the judge", nodes)
+	if len(nodes) != 5 || nodes[1].Name != "breaks-a-rule" || nodes[1].With != config.RunnerSystemOne || nodes[4].Job != config.JobJudge {
+		t.Fatalf("nodes = %+v, want the three ask examples between the shortlist and the judge", nodes)
+	}
+
+	if nodes[2].Question.Type != config.QuestionChoice || nodes[3].Question.Type != config.QuestionScore || nodes[3].KeepMin != "loosely" {
+		t.Errorf("examples = %+v, %+v; want a choice node, then a score node", nodes[2], nodes[3])
 	}
 }
 
