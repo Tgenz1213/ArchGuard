@@ -69,10 +69,10 @@ type decision struct {
 	floor      Threshold
 }
 
-func (s Node) Apply(ctx context.Context, file File, debug Debug, candidates []Candidate) ([]Candidate, error) {
-	decided, err := s.decide(ctx, file, debug, candidates)
+func (n Node) Apply(ctx context.Context, file File, debug Debug, candidates []Candidate) ([]Candidate, error) {
+	decided, err := n.decide(ctx, file, debug, candidates)
 	if err != nil {
-		if s.FailOnError || !s.PassThroughOnSkip || ctx.Err() != nil || KeyRejected(err) {
+		if n.FailOnError || !n.PassThroughOnSkip || ctx.Err() != nil || KeyRejected(err) {
 			return nil, err
 		}
 
@@ -80,7 +80,7 @@ func (s Node) Apply(ctx context.Context, file File, debug Debug, candidates []Ca
 	}
 
 	if debug.DebugEnabled() {
-		s.report(debug, decided)
+		n.report(debug, decided)
 	}
 
 	return slices.Concat(decided.kept, decided.passed), nil
@@ -92,12 +92,12 @@ func KeyRejected(err error) bool {
 	return ok && nodeErr.KeyRejected
 }
 
-func (s Node) decide(ctx context.Context, file File, debug Debug, candidates []Candidate) (decision, error) {
+func (n Node) decide(ctx context.Context, file File, debug Debug, candidates []Candidate) (decision, error) {
 	if len(candidates) == 0 {
 		return decision{}, nil
 	}
 
-	scores, err := s.Scorer.Score(ctx, file, debug, candidates)
+	scores, err := n.Scorer.Score(ctx, file, debug, candidates)
 	if err != nil {
 		var nodeErr *Error
 		if errors.As(err, &nodeErr) {
@@ -118,7 +118,7 @@ func (s Node) decide(ctx context.Context, file File, debug Debug, candidates []C
 		}
 	}
 
-	floor := s.Min
+	floor := n.Min
 	if floor == nil {
 		floor = FixedMin(0)
 	}
@@ -126,91 +126,91 @@ func (s Node) decide(ctx context.Context, file File, debug Debug, candidates []C
 	decided := partition(candidates, scores, floor)
 	decided.kept = decided.qualifying
 
-	if s.MaxKeep > 0 && len(decided.kept) > s.MaxKeep {
-		decided.kept = decided.kept[:s.MaxKeep]
+	if n.MaxKeep > 0 && len(decided.kept) > n.MaxKeep {
+		decided.kept = decided.kept[:n.MaxKeep]
 	}
 
 	return decided, nil
 }
 
 func partition(candidates []Candidate, scores []float64, floor Threshold) decision {
-	d := decision{received: len(candidates), floor: floor}
+	decided := decision{received: len(candidates), floor: floor}
 	for i, candidate := range candidates {
 		if math.IsInf(scores[i], 1) {
-			d.passed = append(d.passed, candidate)
+			decided.passed = append(decided.passed, candidate)
 			continue
 		}
 
 		candidate.Score = scores[i]
 		if candidate.Score >= floor.For(candidate.ADR) {
-			d.qualifying = append(d.qualifying, candidate)
+			decided.qualifying = append(decided.qualifying, candidate)
 		} else {
-			d.below = append(d.below, candidate)
+			decided.below = append(decided.below, candidate)
 		}
 	}
 
-	sort.SliceStable(d.qualifying, func(i, j int) bool { return d.qualifying[i].Score > d.qualifying[j].Score })
-	sort.SliceStable(d.below, func(i, j int) bool { return d.below[i].Score > d.below[j].Score })
+	sort.SliceStable(decided.qualifying, func(i, j int) bool { return decided.qualifying[i].Score > decided.qualifying[j].Score })
+	sort.SliceStable(decided.below, func(i, j int) bool { return decided.below[i].Score > decided.below[j].Score })
 
-	return d
+	return decided
 }
 
 func (d decision) cut() []Candidate { return d.qualifying[len(d.kept):] }
 
-func (s Node) report(debug Debug, d decision) {
-	debug.Debug("Node %s: %d candidate(s) received, %d kept", s.Name, d.received, len(d.kept)+len(d.passed))
-	for _, candidate := range d.kept {
+func (n Node) report(debug Debug, decided decision) {
+	debug.Debug("Node %s: %d candidate(s) received, %d kept", n.Name, decided.received, len(decided.kept)+len(decided.passed))
+	for _, candidate := range decided.kept {
 		debug.Debug("Kept: %s (score %.2f)", candidate.ADR.Title, candidate.Score)
 	}
 
-	for _, candidate := range d.passed {
+	for _, candidate := range decided.passed {
 		debug.Debug("Kept: %s (not scored by this node)", candidate.ADR.Title)
 	}
 
-	if s.ListRejected {
-		s.reportEachRejected(debug, d)
+	if n.ListRejected {
+		n.reportEachRejected(debug, decided)
 		return
 	}
 
-	if len(d.below) > 0 {
-		thresholds := make([]float64, len(d.below))
-		for i, candidate := range d.below {
-			thresholds[i] = d.floor.For(candidate.ADR)
+	if len(decided.below) > 0 {
+		thresholds := make([]float64, len(decided.below))
+		for i, candidate := range decided.below {
+			thresholds[i] = decided.floor.For(candidate.ADR)
 		}
 
-		debug.Debug("Below threshold: %d ADR(s), %s (%s)", len(d.below), spread("score", scoresOf(d.below)), s.floorText(thresholds))
+		debug.Debug("Below threshold: %d ADR(s), %s (%s)", len(decided.below), spread("score", scoresOf(decided.below)), n.floorText(thresholds))
 	}
 
-	if cut := d.cut(); len(cut) > 0 {
-		debug.Debug("Cut by top-K limit: %d ADR(s), %s (limit %d)", len(cut), spread("score", scoresOf(cut)), s.MaxKeep)
+	if cut := decided.cut(); len(cut) > 0 {
+		debug.Debug("Cut by top-K limit: %d ADR(s), %s (limit %d)", len(cut), spread("score", scoresOf(cut)), n.MaxKeep)
 	}
 }
 
-func (s Node) reportEachRejected(debug Debug, d decision) {
-	for _, candidate := range d.below {
+func (n Node) reportEachRejected(debug Debug, decided decision) {
+	for _, candidate := range decided.below {
 		debug.Debug(
 			"Below threshold: %s (score %.2f < %s)",
 			candidate.ADR.Title,
 			candidate.Score,
-			s.floorText([]float64{d.floor.For(candidate.ADR)}),
+			n.floorText([]float64{decided.floor.For(candidate.ADR)}),
 		)
 	}
 
-	for i, candidate := range d.cut() {
+	for i, candidate := range decided.cut() {
 		debug.Debug(
 			"Cut by top-K limit: %s (score %.2f, rank %d of %d qualifying ADRs)",
 			candidate.ADR.Title,
 			candidate.Score,
-			len(d.kept)+i+1,
-			len(d.qualifying),
+			len(decided.kept)+i+1,
+			len(decided.qualifying),
 		)
 	}
 }
 
 // floorText prints "threshold 0.30", or "min loosely, from 0.50" for a score node.
-func (s Node) floorText(floors []float64) string {
-	if s.MinName != "" {
-		return fmt.Sprintf("min %s, from %.2f", s.MinName, slices.Min(floors))
+func (n Node) floorText(floors []float64) string {
+	if n.MinName != "" {
+		return fmt.Sprintf("min %s, from %.2f", n.MinName, slices.Min(floors))
 	}
 
 	return spread("threshold", floors)

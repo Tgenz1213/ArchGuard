@@ -116,18 +116,18 @@ func (p *SystemOneProvider) Ask(ctx context.Context, state string, questions map
 }
 
 func (p *SystemOneProvider) requestBody(state string, questions map[string]Question) ([]byte, error) {
-	type question struct {
+	type sentQuestion struct {
 		Type         string `json:"type"`
 		Instructions string `json:"instructions"`
 		Criteria     any    `json:"criteria,omitempty"`
 	}
 
-	asked := make(map[string]question, len(questions))
-	for name, q := range questions {
-		asked[name] = question{Type: q.Type, Instructions: q.Instructions, Criteria: criteria(q)}
+	sent := make(map[string]sentQuestion, len(questions))
+	for name, question := range questions {
+		sent[name] = sentQuestion{Type: question.Type, Instructions: question.Instructions, Criteria: criteriaOf(question)}
 	}
 
-	payload, err := json.Marshal(map[string]any{"model": p.model, "state": state, "questions": asked})
+	payload, err := json.Marshal(map[string]any{"model": p.model, "state": state, "questions": sent})
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal system one request: %w", err)
 	}
@@ -136,13 +136,13 @@ func (p *SystemOneProvider) requestBody(state string, questions map[string]Quest
 }
 
 // A score level is sent as a one-key object of its name and description, the same shape the config writes it in.
-func criteria(q Question) any {
-	switch q.Type {
+func criteriaOf(asked Question) any {
+	switch asked.Type {
 	case QuestionChoice:
-		return q.Options
+		return asked.Options
 	case QuestionScore:
-		levels := make([]map[string]string, len(q.Levels))
-		for i, level := range q.Levels {
+		levels := make([]map[string]string, len(asked.Levels))
+		for i, level := range asked.Levels {
 			levels[i] = map[string]string{level.Name: level.Description}
 		}
 
@@ -281,12 +281,12 @@ func readChoice(question Question, raw rawAnswer) (Answer, error) {
 // A server's probabilities add up only to about 1, so a value a rounding error past either end is clamped rather than refused.
 const rangeTolerance = 1e-6
 
-func inRange(v, top float64) (float64, bool) {
-	if v < -rangeTolerance || v > top+rangeTolerance {
+func inRange(value, top float64) (float64, bool) {
+	if value < -rangeTolerance || value > top+rangeTolerance {
 		return 0, false
 	}
 
-	return min(max(v, 0), top), true
+	return min(max(value, 0), top), true
 }
 
 func systemOneResponseError(resp *http.Response) *SystemOneError {

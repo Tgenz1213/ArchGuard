@@ -127,9 +127,9 @@ func (q Question) askEachSide(ctx context.Context, asker inference.Asker, sides 
 				return nil, &Error{Action: askAction, Err: fmt.Errorf("no answer for question %s", name)}
 			}
 
-			v := q.value(answer)
-			if previous, seen := highest[name]; !seen || v > previous {
-				highest[name] = v
+			value := q.value(answer)
+			if previous, seen := highest[name]; !seen || value > previous {
+				highest[name] = value
 			}
 		}
 	}
