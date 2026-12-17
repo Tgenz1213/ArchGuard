@@ -179,9 +179,9 @@ func (p *SystemOneProvider) post(ctx context.Context, payload []byte, questions 
 }
 
 type rawAnswer struct {
-	Noul          *float64           `json:"noul"`
-	Probabilities map[string]float64 `json:"probabilities"`
-	Score         *float64           `json:"score"`
+	Noul          *float64            `json:"noul"`
+	Probabilities map[string]*float64 `json:"probabilities"`
+	Score         *float64            `json:"score"`
 }
 
 func decodeAnswers(r io.Reader, questions map[string]Question) (AskReply, error) {
@@ -262,14 +262,14 @@ func readChoice(question Question, raw rawAnswer) (Answer, error) {
 
 	probabilities := make(map[string]float64, len(question.Options))
 	for option := range question.Options {
-		probability, ok := raw.Probabilities[option]
-		if !ok {
+		probability := raw.Probabilities[option]
+		if probability == nil {
 			return Answer{}, fmt.Errorf("has no probability for option %q", option)
 		}
 
-		clamped, ok := inRange(probability, 1)
+		clamped, ok := inRange(*probability, 1)
 		if !ok {
-			return Answer{}, fmt.Errorf("has probability %v for option %q, outside 0 to 1", probability, option)
+			return Answer{}, fmt.Errorf("has probability %v for option %q, outside 0 to 1", *probability, option)
 		}
 
 		probabilities[option] = clamped

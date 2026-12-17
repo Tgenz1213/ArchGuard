@@ -71,6 +71,20 @@ func TestADRAsk_ChoiceAddsUpTheKeptOptions(t *testing.T) {
 	}
 }
 
+func TestADRAsk_ChoiceKeepsATotalThatMeetsTheThresholdExactly(t *testing.T) {
+	asker := &typedAsker{answers: map[string]map[string]inference.Answer{"code": {"ADR-A": choiceAnswer(0.7, 0.1, 0.2)}}}
+	n := node.NewADRAskNode(asker, "Which applies? {adr}", choice, 0.8, 0)
+
+	kept, err := n.Apply(t.Context(), fakeFile{text: "code"}, node.NoDebug, []node.Candidate{contentCandidate("a", "ADR-A")})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	if ids(kept) != "a" {
+		t.Errorf("kept %q, want a: 0.7 + 0.1 meets a threshold of 0.8", ids(kept))
+	}
+}
+
 func TestADRAsk_ScoreKeepsFromTheNearestLevelBestFirst(t *testing.T) {
 	asker := &typedAsker{answers: map[string]map[string]inference.Answer{"code": {
 		"ADR-A": {Score: 1.5},

@@ -76,6 +76,7 @@ func TestSystemOneProvider_AskRejectsABadAnswer(t *testing.T) {
 	}{
 		{"choice without probabilities", toneQuestion, `{"answers":{"a":{"choice":"breaks"}}}`, "has no probabilities"},
 		{"choice missing an option", toneQuestion, `{"answers":{"a":{"probabilities":{"breaks":0.7,"follows":0.3}}}}`, `option "unrelated"`},
+		{"choice probability null", toneQuestion, `{"answers":{"a":{"probabilities":{"breaks":null,"follows":0.5,"unrelated":0.5}}}}`, `option "breaks"`},
 		{"choice probability above 1", toneQuestion, `{"answers":{"a":{"probabilities":{"breaks":1.2,"follows":0,"unrelated":0}}}}`, "outside 0 to 1"},
 		{"choice probability below 0", toneQuestion, `{"answers":{"a":{"probabilities":{"breaks":-0.1,"follows":0.6,"unrelated":0.5}}}}`, "outside 0 to 1"},
 		{"score missing", levelQuestion, `{"answers":{"a":{"legend":{}}}}`, "has no score"},

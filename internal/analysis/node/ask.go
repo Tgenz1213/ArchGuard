@@ -45,6 +45,9 @@ func (q Question) asked(instructions string) inference.Question {
 	return inference.Question{Type: kind, Instructions: instructions, Options: q.Options, Levels: q.Levels}
 }
 
+// Adding up probabilities can land a rounding error below a threshold they meet, as 0.7 + 0.1 does below 0.8.
+const choicePrecision = 1e9
+
 // value scores one answer: the probability of yes, the kept options' probabilities added up, or the score itself.
 func (q Question) value(answer inference.Answer) float64 {
 	switch q.Type {
@@ -54,7 +57,7 @@ func (q Question) value(answer inference.Answer) float64 {
 			total += answer.Probabilities[option]
 		}
 
-		return total
+		return math.Round(total*choicePrecision) / choicePrecision
 	case inference.QuestionScore:
 		return answer.Score
 	default:
